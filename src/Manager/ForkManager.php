@@ -490,46 +490,31 @@ final class ForkManager implements ForkManagerInterface
      */
     private function collectExitedWorkers(): void
     {
-        while (true) {
-            $status = 0;
-            $pid = pcntl_waitpid(-1, $status, \WNOHANG);
+        foreach ($this->statesByPid as $state) {
+            if (! $state->isRunning()) {
+                continue;
+            }
+
+            do {
+                $status = 0;
+                $pid = pcntl_waitpid($state->getPid(), $status, \WNOHANG);
+            } while ($pid < 0 && $this->isInterruptedWait(pcntl_get_last_error()));
 
             if ($pid > 0) {
-                $state = $this->statesByPid[$pid] ?? null;
-                if (! $state instanceof WorkerState) {
-                    continue;
-                }
-
-                if (! $state->isRunning()) {
-                    continue;
-                }
-
                 $state->markTerminated($status, $this->logger);
 
                 continue;
             }
 
             if (0 === $pid) {
-                return;
-            }
-
-            $error = pcntl_get_last_error();
-
-            // @codeCoverageIgnoreStart
-            if ($this->isInterruptedWait($error)) {
                 continue;
             }
 
-            // @codeCoverageIgnoreEnd
-
+            $error = pcntl_get_last_error();
             if ($this->isNoChildError($error)) {
-                foreach ($this->statesByPid as $state) {
-                    if ($state->isRunning()) {
-                        $state->markDetached($this->logger);
-                    }
-                }
+                $state->markDetached($this->logger);
 
-                return;
+                continue;
             }
 
             // @codeCoverageIgnoreStart
