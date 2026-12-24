@@ -18,6 +18,7 @@ declare(strict_types=1);
 
 namespace FastForward\Fork\Tests\Manager;
 
+use RuntimeException;
 use stdClass;
 use FastForward\Fork\Exception\InvalidArgumentException;
 use FastForward\Fork\Exception\LogicException;
@@ -171,6 +172,93 @@ final class ForkManagerTest extends TestCase
 
         self::assertTrue($logger->hasInfo('Forked worker process.'));
         self::assertTrue($logger->hasInfo('Worker process terminated.'));
+    }
+
+    /**
+     * @return void
+     */
+    #[Test]
+    public function waitingWillPreserveUnmanagedChildStatuses(): void
+    {
+        $pid = pcntl_fork();
+        if (0 === $pid) {
+            exit(37);
+        }
+        self::assertGreaterThan(0, $pid);
+
+        $manager = $this->createManager();
+        $group = $manager->fork(static function (): int {
+            usleep(100_000);
+
+            return 11;
+        }, 2);
+        $previous = pcntl_signal_get_handler(\SIGALRM);
+        pcntl_signal(\SIGALRM, static fn(): never => throw new RuntimeException('Timed out waiting for test workers.'));
+        pcntl_alarm(3);
+
+        try {
+            $manager->wait();
+            self::assertSame($pid, pcntl_waitpid($pid, $status, \WNOHANG));
+            self::assertSame(37, pcntl_wexitstatus($status));
+            foreach ($group->all() as $worker) {
+                self::assertSame(11, $worker->getExitCode());
+            }
+        } finally {
+            pcntl_alarm(0);
+            pcntl_signal(\SIGALRM, $previous);
+            $manager->kill(Signal::Kill);
+            $manager->wait();
+            pcntl_waitpid($pid, $status, \WNOHANG);
+        }
+    }
+
+    /**
+     * @return void
+     */
+    #[Test]
+    public function waitingWillLeaveOtherManagersWorkersCollectibleAfterAnInterruption(): void
+    {
+        $owner = $this->createManager();
+        $foreign = $owner->fork(static fn(): int => 23, 2);
+        $manager = $this->createManager();
+        $group = $manager->fork(static function (): int {
+            usleep(20_000);
+            posix_kill(posix_getppid(), \SIGUSR1);
+            usleep(150_000);
+
+            return 17;
+        });
+        $previous = pcntl_signal_get_handler(\SIGALRM);
+        $previousUser = pcntl_signal_get_handler(\SIGUSR1);
+        pcntl_signal(\SIGUSR1, static fn(): never => throw new RuntimeException('Interrupted test wait.'));
+        pcntl_signal(\SIGALRM, static fn(): never => throw new RuntimeException('Timed out waiting for test workers.'));
+        pcntl_alarm(3);
+
+        try {
+            try {
+                $manager->wait();
+                self::fail('The signal must interrupt the first wait.');
+            } catch (RuntimeException $exception) {
+                self::assertSame('Interrupted test wait.', $exception->getMessage());
+            }
+
+            $manager->wait();
+            $owner->wait();
+            foreach ($foreign->all() as $worker) {
+                self::assertSame(23, $worker->getExitCode());
+            }
+            foreach ($group->all() as $worker) {
+                self::assertSame(17, $worker->getExitCode());
+            }
+        } finally {
+            pcntl_alarm(0);
+            pcntl_signal(\SIGALRM, $previous);
+            pcntl_signal(\SIGUSR1, $previousUser);
+            $manager->kill(Signal::Kill);
+            $owner->kill(Signal::Kill);
+            $manager->wait();
+            $owner->wait();
+        }
     }
 
     /**
