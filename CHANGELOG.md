@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Normalize thrown exception codes to a nonzero worker exit status in the range 1–255. ([#22](https://github.com/php-fast-forward/fork/pull/22), [#20](https://github.com/php-fast-forward/fork/issues/20))
 - Collect only this manager's worker PIDs without consuming unrelated child statuses. ([#21](https://github.com/php-fast-forward/fork/pull/21), [#19](https://github.com/php-fast-forward/fork/issues/19))
 
 ## [1.1.2] - 2026-11-11
