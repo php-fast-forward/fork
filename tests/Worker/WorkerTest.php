@@ -305,6 +305,40 @@ final class WorkerTest extends TestCase
     }
 
     /**
+     * @param int|null $throwableCode
+     * @param int $expectedExitCode
+     *
+     * @return void
+     *
+     * @throws RuntimeException
+     */
+    #[Test]
+    #[DataProvider('provideWorkerExitCodes')]
+    public function callbackExitStatusWillBeReportedToTheParent(?int $throwableCode, int $expectedExitCode): void
+    {
+        $worker = new Worker(
+            $this->createManagerStub(),
+            WorkerState::create(),
+            static fn(): int => null === $throwableCode ? 0 : throw new RuntimeException('synthetic', $throwableCode),
+        );
+        $deadline = microtime(true) + 3;
+
+        try {
+            while ($worker->isRunning() && microtime(true) < $deadline) {
+                usleep(1_000);
+            }
+
+            self::assertFalse($worker->isRunning(), 'The test-owned worker must finish within three seconds.');
+            self::assertSame($expectedExitCode, $worker->getExitCode());
+        } finally {
+            if ($worker->isRunning()) {
+                $worker->kill(Signal::Kill);
+                pcntl_waitpid($worker->getPid(), $status);
+            }
+        }
+    }
+
+    /**
      * @param mixed $result
      * @param int $expectedExitCode
      *
@@ -397,7 +431,21 @@ final class WorkerTest extends TestCase
     public static function provideThrowableExitCodes(): iterable
     {
         yield 'positive code' => [42, 42];
-        yield 'non-positive code' => [0, 255];
+        yield 'negative code' => [-1, 255];
+        yield 'zero code' => [0, 255];
+        yield 'one' => [1, 1];
+        yield 'maximum status' => [255, 255];
+        yield 'wrapped zero' => [256, 255];
+        yield 'second wrapped zero' => [512, 255];
+    }
+
+    /**
+     * @return iterable
+     */
+    public static function provideWorkerExitCodes(): iterable
+    {
+        yield from self::provideThrowableExitCodes();
+        yield 'successful return' => [null, 0];
     }
 
     /**
@@ -405,6 +453,7 @@ final class WorkerTest extends TestCase
      */
     public static function provideNormalizedExitCodes(): iterable
     {
+        yield 'zero' => [0, 0];
         yield 'negative integer' => [-1, 0];
         yield 'large integer' => [999, 255];
         yield 'false' => [false, 1];

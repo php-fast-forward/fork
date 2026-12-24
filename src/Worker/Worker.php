@@ -298,7 +298,7 @@ final readonly class Worker implements WorkerInterface
                 $throwable->getMessage(),
             ));
 
-            return $throwable->getCode() > 0 ? $throwable->getCode() : 255;
+            return $this->normalizeExitCode($throwable->getCode()) ?: 255;
         } finally {
             while (ob_get_level() > $bufferLevel) {
                 ob_end_flush();
