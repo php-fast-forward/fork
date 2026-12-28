@@ -1,7 +1,7 @@
 # Contributing
 
 Include one unique `.changelog/*.md` fragment for each observable change. Use
-PHP 8.5+ and [CPX](https://github.com/laravel/cpx) to run the isolated tooling;
+PHP `^8.3` and [CPX](https://github.com/laravel/cpx) to run the isolated tooling;
 the library itself does not gain a runtime dependency:
 
 ```sh
